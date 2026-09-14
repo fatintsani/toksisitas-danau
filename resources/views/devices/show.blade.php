@@ -186,82 +186,424 @@
                 </div>
             </div>
 
-            {{-- SENSOR CALIBRATION --}}
-            <section id="sensor-calibration" class="mb-6 rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
-                <div class="px-5 sm:px-6 py-4 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
+            {{-- SENSOR CALIBRATION & REMOTE CONTROL --}}
+            <section id="sensor-calibration" x-data="{
+                activeTab: 'remote',
+                selectedField: 'ph',
+                sensors: {{ json_encode($calibrationStatus['sensor_health']) }},
+                refValue: '',
+                customCurrent: '',
+                slopeValue: 1.0,
+                applyMode: 'now',
+                scheduledTime: '{{ now()->format('Y-m-d\TH:i') }}',
+                resetModalOpen: false,
+                get currentSensor() {
+                    return this.sensors[this.selectedField] || {};
+                },
+                get effectiveCurrentValue() {
+                    if (this.customCurrent !== '') return parseFloat(this.customCurrent) || 0;
+                    return this.currentSensor.current_value !== null ? parseFloat(this.currentSensor.current_value) : (this.currentSensor.raw_value !== null ? parseFloat(this.currentSensor.raw_value) : 0);
+                },
+                get calculatedOffset() {
+                    if (this.refValue === '') return null;
+                    const ref = parseFloat(this.refValue);
+                    if (isNaN(ref)) return null;
+                    const curr = this.effectiveCurrentValue;
+                    const slope = parseFloat(this.slopeValue) || 1.0;
+                    return (ref - (curr * slope)).toFixed(4);
+                },
+                selectForCalibration(field) {
+                    this.selectedField = field;
+                    this.activeTab = 'remote';
+                    this.refValue = '';
+                    this.customCurrent = '';
+                    this.slopeValue = this.sensors[field]?.slope || 1.0;
+                    $nextTick(() => {
+                        const el = document.getElementById('ref-value-input');
+                        if (el) el.focus();
+                    });
+                }
+            }" class="mb-6 rounded-2xl bg-white border border-[#E5E7EB] shadow-sm overflow-hidden">
+                {{-- Header Bar --}}
+                <div class="px-5 sm:px-6 py-4 border-b border-[#E5E7EB] bg-gradient-to-r from-slate-50 via-white to-slate-50 flex flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3">
-                        <span class="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center">
+                        <span class="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-md shadow-violet-200">
                             <i class="fa-solid fa-sliders"></i>
                         </span>
                         <div>
-                            <h2 class="text-base font-bold text-[#111827]">Kalibrasi Sensor</h2>
-                            <p class="text-xs text-[#64748B]">Koreksi linear diterapkan pada data baru dari perangkat ini.</p>
+                            <div class="flex items-center gap-2">
+                                <h2 class="text-base font-bold text-[#111827]">Kalibrasi & Kesehatan Sensor</h2>
+                                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full {{ $calibrationStatus['badge_class'] }}">
+                                    <i class="fa-solid {{ $calibrationStatus['icon'] }} mr-1"></i> {{ $calibrationStatus['label'] }}
+                                </span>
+                            </div>
+                            <p class="text-xs text-[#64748B]">Koreksi digital diterapkan pada data telemetri danau dari perangkat ini.</p>
                         </div>
                     </div>
-                    <span class="text-xs font-semibold px-3 py-1.5 rounded-full {{ $activeCalibration ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-50 text-slate-600 border border-slate-200' }}">
-                        {{ $activeCalibration ? 'Aktif sejak '.$activeCalibration->calibrated_at->format('d M Y') : 'Belum dikalibrasi' }}
-                    </span>
+                    <div class="flex items-center gap-2">
+                        @if($activeCalibration)
+                            <span class="text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                                <i class="fa-regular fa-calendar-check text-slate-500 mr-1"></i> Aktif sejak {{ $activeCalibration->calibrated_at->format('d M Y') }}
+                                @if($calibrationStatus['days_since'] !== null)
+                                    <span class="font-bold text-violet-700">({{ $calibrationStatus['days_since'] }} hari lalu)</span>
+                                @endif
+                            </span>
+                        @else
+                            <span class="text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 border border-slate-200">
+                                <i class="fa-regular fa-circle-question text-slate-400 mr-1"></i> Menggunakan Default Pabrik
+                            </span>
+                        @endif
+
+                        @if($scheduledCalibration)
+                            <span class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 animate-pulse">
+                                <i class="fa-regular fa-clock mr-1"></i> Kalibrasi terjadwal: {{ $scheduledCalibration->calibrated_at->format('d M Y H:i') }}
+                            </span>
+                        @endif
+                    </div>
                 </div>
 
-                <form method="POST" action="{{ route('devices.calibration.store', $device) }}" class="p-5 sm:p-6">
-                    @csrf
-                    @php
-                        $calibrationLabels = [
-                            'water_temperature' => ['label' => 'Suhu Air', 'unit' => '°C'],
-                            'ph' => ['label' => 'pH', 'unit' => ''],
-                            'dissolved_oxygen' => ['label' => 'Dissolved Oxygen', 'unit' => 'mg/L'],
-                            'turbidity_ntu' => ['label' => 'Turbidity', 'unit' => 'NTU'],
-                            'ec_s_m' => ['label' => 'EC', 'unit' => 'µS/cm'],
-                            'tds_ppm' => ['label' => 'TDS', 'unit' => 'ppm'],
-                            'orp_mv' => ['label' => 'ORP', 'unit' => 'mV'],
-                        ];
-                    @endphp
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        @foreach($calibrationLabels as $field => $meta)
-                            @php $setting = $activeCalibration?->settings[$field] ?? ['slope' => 1, 'offset' => 0]; @endphp
-                            <div class="rounded-xl border border-[#E5E7EB] bg-[#FAFBFC] p-3">
-                                <label class="block text-xs font-bold text-[#374151] mb-2">{{ $meta['label'] }} @if($meta['unit'])<span class="font-normal text-[#64748B]">({{ $meta['unit'] }})</span>@endif</label>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <div>
-                                        <label for="{{ $field }}-slope" class="block text-[10px] uppercase tracking-wide text-[#64748B] mb-1">Slope</label>
-                                        <input id="{{ $field }}-slope" name="settings[{{ $field }}][slope]" type="number" step="0.000001" min="0.000001" max="10" value="{{ old("settings.{$field}.slope", $setting['slope']) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-2.5 py-2 text-sm">
-                                    </div>
-                                    <div>
-                                        <label for="{{ $field }}-offset" class="block text-[10px] uppercase tracking-wide text-[#64748B] mb-1">Offset</label>
-                                        <input id="{{ $field }}-offset" name="settings[{{ $field }}][offset]" type="number" step="0.000001" min="-10000" max="10000" value="{{ old("settings.{$field}.offset", $setting['offset']) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-2.5 py-2 text-sm">
-                                    </div>
-                                </div>
+                {{-- Status & Recommendation Banner --}}
+                <div class="p-5 sm:px-6 bg-slate-50/60 border-b border-[#E5E7EB]">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl {{ $calibrationStatus['badge_class'] }}">
+                        <div class="flex items-start gap-3">
+                            <span class="text-xl mt-0.5">
+                                <i class="fa-solid {{ $calibrationStatus['icon'] }}"></i>
+                            </span>
+                            <div>
+                                <h3 class="text-sm font-bold">{{ $calibrationStatus['label'] }}</h3>
+                                <p class="text-xs mt-0.5 opacity-90">{{ $calibrationStatus['recommendation'] }}</p>
                             </div>
-                        @endforeach
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
-                        <div class="md:col-span-2">
-                            <label for="calibration-notes" class="block text-xs font-bold text-[#374151] mb-1.5">Catatan kalibrasi</label>
-                            <input id="calibration-notes" name="notes" type="text" maxlength="1000" value="{{ old('notes') }}" placeholder="Contoh: dibandingkan dengan larutan buffer pH 7.00" class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-sm">
                         </div>
-                        <div>
-                            <label for="calibrated-at" class="block text-xs font-bold text-[#374151] mb-1.5">Tanggal kalibrasi</label>
-                            <input id="calibrated-at" name="calibrated_at" type="date" value="{{ old('calibrated_at', now()->format('Y-m-d')) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-sm">
+                        <div class="flex items-center gap-3 text-xs self-end md:self-center flex-shrink-0">
+                            @if($calibrationStatus['next_due_date'])
+                                <div class="bg-white/80 backdrop-blur px-3 py-1.5 rounded-lg border border-current/20">
+                                    <span class="opacity-75">Batas Kalibrasi Ulang:</span>
+                                    <span class="font-bold">{{ $calibrationStatus['next_due_date']->format('d M Y') }}</span>
+                                    @if($calibrationStatus['days_remaining'] !== null)
+                                        <span class="font-semibold">({{ $calibrationStatus['days_remaining'] >= 0 ? 'sisa '.$calibrationStatus['days_remaining'].' hari' : 'terlewat '.abs($calibrationStatus['days_remaining']).' hari' }})</span>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
                     </div>
-                    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <p class="text-xs text-[#64748B]">Rumus: nilai hasil = nilai raw × slope + offset. Gunakan slope 1 dan offset 0 untuk sensor tanpa koreksi.</p>
-                        <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 text-sm font-bold transition">
-                            <i class="fa-solid fa-floppy-disk"></i> Simpan Kalibrasi
+
+                    {{-- Per-Sensor Health Quick Cards --}}
+                    <div class="mt-4">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">Status Kalibrasi 7 Parameter Probe</span>
+                            <span class="text-[11px] text-[#64748B]">Klik parameter untuk kalibrasi cepat 1-titik</span>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                            @foreach($calibrationStatus['sensor_health'] as $fKey => $sHealth)
+                                <button type="button" @click="selectForCalibration('{{ $fKey }}')"
+                                    :class="selectedField === '{{ $fKey }}' ? 'ring-2 ring-violet-600 border-violet-400 bg-violet-50/40' : 'border-[#E5E7EB] bg-white hover:border-violet-300 hover:bg-slate-50'"
+                                    class="p-2.5 rounded-xl border text-left transition flex flex-col justify-between group cursor-pointer shadow-2xs">
+                                    <div>
+                                        <div class="flex items-center justify-between gap-1 mb-1">
+                                            <i class="fa-solid {{ $sHealth['meta']['icon'] }} text-xs" style="color: {{ $sHealth['meta']['color'] }}"></i>
+                                            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded {{ $sHealth['condition_class'] }} border">
+                                                {{ $sHealth['condition_label'] }}
+                                            </span>
+                                        </div>
+                                        <div class="text-[11px] font-bold text-[#111827] truncate">{{ $sHealth['meta']['label'] }}</div>
+                                    </div>
+                                    <div class="mt-2 pt-1.5 border-t border-slate-100 flex items-baseline justify-between text-[10px]">
+                                        <span class="text-[#64748B]">Nilai:</span>
+                                        <span class="font-semibold text-[#111827]">
+                                            {{ $sHealth['current_value'] !== null ? number_format($sHealth['current_value'], 2) . ($sHealth['meta']['unit'] ? ' '.$sHealth['meta']['unit'] : '') : '--' }}
+                                        </span>
+                                    </div>
+                                    <div class="text-[9px] text-[#94A3B8] font-mono mt-0.5 truncate">
+                                        ofs: {{ $sHealth['offset'] >= 0 ? '+'.$sHealth['offset'] : $sHealth['offset'] }}
+                                    </div>
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
+
+                {{-- Tab Selection --}}
+                <div class="px-5 sm:px-6 pt-4 border-b border-[#E5E7EB] flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <button type="button" @click="activeTab = 'remote'"
+                            :class="activeTab === 'remote' ? 'border-violet-600 text-violet-700 bg-violet-50/70 font-bold' : 'border-transparent text-[#64748B] hover:text-[#111827] hover:bg-slate-50 font-medium'"
+                            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-t-xl border-b-2 text-xs sm:text-sm transition">
+                            <i class="fa-solid fa-bolt-lightning text-amber-500"></i> Kalibrasi Cepat 1-Titik (Jarak Jauh)
+                        </button>
+                        <button type="button" @click="activeTab = 'manual'"
+                            :class="activeTab === 'manual' ? 'border-violet-600 text-violet-700 bg-violet-50/70 font-bold' : 'border-transparent text-[#64748B] hover:text-[#111827] hover:bg-slate-50 font-medium'"
+                            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-t-xl border-b-2 text-xs sm:text-sm transition">
+                            <i class="fa-solid fa-sliders text-slate-500"></i> Kalibrasi Manual Lengkap (Slope & Offset)
                         </button>
                     </div>
-                </form>
+                    <button type="button" @click="resetModalOpen = true"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-red-600 hover:border-red-200 hover:bg-red-50 text-xs font-semibold transition">
+                        <i class="fa-solid fa-arrow-rotate-left"></i> Reset ke Default Pabrik
+                    </button>
+                </div>
 
-                @if($calibrations->count() > 1)
-                    <div class="px-5 sm:px-6 pb-5">
-                        <p class="text-xs font-bold uppercase tracking-wider text-[#64748B] mb-2">Riwayat terakhir</p>
-                        <div class="flex flex-wrap gap-2">
-                            @foreach($calibrations->skip(1)->take(4) as $calibration)
-                                <span class="text-xs px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600">{{ $calibration->calibrated_at->format('d M Y') }}{{ $calibration->deactivated_at ? ' · selesai' : '' }}</span>
+                {{-- TAB 1: REMOTE 1-POINT CALIBRATION --}}
+                <div x-show="activeTab === 'remote'" class="p-5 sm:p-6">
+                    <form method="POST" action="{{ route('devices.calibration.remote', $device) }}">
+                        @csrf
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                            {{-- Kolom Kiri: Pemilihan Sensor & Parameter --}}
+                            <div class="lg:col-span-7 space-y-4">
+                                <div class="bg-[#FAFBFC] border border-[#E5E7EB] p-4 rounded-xl">
+                                    <label for="remote-field-select" class="block text-xs font-bold text-[#374151] mb-1.5">
+                                        1. Pilih Sensor yang Dikalibrasi
+                                    </label>
+                                    <select id="remote-field-select" name="field" x-model="selectedField"
+                                        class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm font-semibold text-[#111827] focus:ring-violet-500 focus:border-violet-500">
+                                        @foreach(App\Services\SensorCalibrationService::FIELD_META as $fKey => $meta)
+                                            <option value="{{ $fKey }}">{{ $meta['label'] }} {{ $meta['unit'] ? "({$meta['unit']})" : "" }}</option>
+                                        @endforeach
+                                    </select>
+                                    <p class="text-[11px] text-[#64748B] mt-1.5">
+                                        Hanya sensor ini yang akan dihitung offset barunya. Kalibrasi sensor lainnya tetap dipertahankan.
+                                    </p>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    {{-- Nilai Aktual / Standar Lab --}}
+                                    <div class="bg-violet-50/50 border border-violet-200 p-4 rounded-xl">
+                                        <label for="ref-value-input" class="block text-xs font-bold text-violet-900 mb-1">
+                                            2. Nilai Acuan / Hasil Ukur Lab <span class="text-red-500">*</span>
+                                        </label>
+                                        <div class="relative">
+                                            <input id="ref-value-input" name="reference_value" type="number" step="0.000001" x-model="refValue" required
+                                                placeholder="Misal: 7.20"
+                                                class="w-full rounded-lg border border-violet-300 bg-white px-3 py-2 text-base font-bold text-violet-900 focus:ring-violet-500 focus:border-violet-500">
+                                            <span class="absolute right-3 top-2.5 text-xs font-semibold text-violet-600" x-text="currentSensor?.meta?.unit || ''"></span>
+                                        </div>
+                                        <p class="text-[11px] text-violet-700 mt-1.5">
+                                            Nilai standar hasil pengukuran sampel air menggunakan alat lab terpercaya.
+                                        </p>
+                                    </div>
+
+                                    {{-- Nilai yang Terbaca Saat Ini --}}
+                                    <div class="bg-[#FAFBFC] border border-[#E5E7EB] p-4 rounded-xl">
+                                        <label for="current-value-input" class="block text-xs font-bold text-[#374151] mb-1">
+                                            3. Nilai Pembacaan Sensor Danau
+                                        </label>
+                                        <div class="relative">
+                                            <input id="current-value-input" name="current_value" type="number" step="0.000001" x-model="customCurrent"
+                                                :placeholder="effectiveCurrentValue"
+                                                class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm font-semibold text-[#111827]">
+                                            <span class="absolute right-3 top-2 text-xs font-semibold text-[#64748B]" x-text="currentSensor?.meta?.unit || ''"></span>
+                                        </div>
+                                        <p class="text-[11px] text-[#64748B] mt-1.5">
+                                            Otomatis mengambil data telemetri danau terbaru (<span class="font-bold text-[#111827]" x-text="effectiveCurrentValue"></span>). Ubah jika ingin mengoreksi pembacaan pada sampel jam tertentu.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {{-- Pilihan Waktu Kalibrasi (Real-Time vs Terjadwal) --}}
+                                <div class="bg-[#FAFBFC] border border-[#E5E7EB] p-4 rounded-xl">
+                                    <label class="block text-xs font-bold text-[#374151] mb-2">4. Waktu Efektif Kalibrasi</label>
+                                    <div class="flex flex-wrap items-center gap-4 mb-3 text-xs">
+                                        <label class="inline-flex items-center gap-2 cursor-pointer">
+                                            <input type="radio" name="_apply_mode" value="now" x-model="applyMode"
+                                                @change="scheduledTime = '{{ now()->format('Y-m-d\TH:i') }}'" class="text-violet-600 focus:ring-violet-500">
+                                            <span class="font-semibold text-[#111827]">Terapkan Sekarang (Real-Time)</span>
+                                        </label>
+                                        <label class="inline-flex items-center gap-2 cursor-pointer">
+                                            <input type="radio" name="_apply_mode" value="scheduled" x-model="applyMode" class="text-violet-600 focus:ring-violet-500">
+                                            <span class="font-semibold text-[#111827]">Jadwalkan Waktu Tertentu</span>
+                                        </label>
+                                    </div>
+                                    <div x-show="applyMode === 'scheduled'" class="pt-2 border-t border-slate-200">
+                                        <label for="scheduled-at" class="block text-[11px] font-semibold text-[#64748B] mb-1">Pilih Tanggal & Waktu Aktif Kalibrasi:</label>
+                                        <input id="scheduled-at" name="calibrated_at" type="datetime-local" x-model="scheduledTime" required
+                                            class="w-full sm:w-72 rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm text-[#111827]">
+                                        <p class="text-[11px] text-sky-700 mt-1">Kalibrasi ini akan otomatis aktif saat waktu tersebut tercapai.</p>
+                                    </div>
+                                    <input x-show="applyMode === 'now'" type="hidden" name="calibrated_at" :value="applyMode === 'now' ? '{{ now()->toDateTimeString() }}' : scheduledTime">
+                                </div>
+
+                                {{-- Catatan Kalibrasi --}}
+                                <div>
+                                    <label for="remote-notes" class="block text-xs font-bold text-[#374151] mb-1">Catatan Kalibrasi (Opsional)</label>
+                                    <input id="remote-notes" name="notes" type="text" maxlength="1000"
+                                        placeholder="Contoh: Kalibrasi sampel air danau titik utara pk 08:30 menggunakan pH meter Milwaukee"
+                                        class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm">
+                                </div>
+
+                                {{-- Hidden Slope --}}
+                                <input type="hidden" name="slope" :value="slopeValue">
+                            </div>
+
+                            {{-- Kolom Kanan: Live Calculation & Preview Box --}}
+                            <div class="lg:col-span-5 flex flex-col justify-between bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-5 shadow-lg">
+                                <div>
+                                    <div class="flex items-center justify-between pb-3 border-b border-slate-700">
+                                        <div class="flex items-center gap-2">
+                                            <span class="w-8 h-8 rounded-lg bg-violet-500/20 text-violet-400 flex items-center justify-center">
+                                                <i class="fa-solid fa-calculator"></i>
+                                            </span>
+                                            <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Live Preview Koreksi</span>
+                                        </div>
+                                        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-emerald-400 border border-slate-700">1-Point Auto</span>
+                                    </div>
+
+                                    <div class="mt-4 space-y-3 text-xs">
+                                        <div class="flex justify-between items-center text-slate-300">
+                                            <span>Parameter Terpilih:</span>
+                                            <span class="font-bold text-white text-sm" x-text="currentSensor?.meta?.label || selectedField"></span>
+                                        </div>
+                                        <div class="flex justify-between items-center text-slate-300">
+                                            <span>Pembacaan Sensor:</span>
+                                            <span class="font-mono text-slate-200" x-text="effectiveCurrentValue"></span>
+                                        </div>
+                                        <div class="flex justify-between items-center text-slate-300">
+                                            <span>Target Nilai Acuan Lab:</span>
+                                            <span class="font-mono font-bold text-amber-300" x-text="refValue !== '' ? refValue : '—'"></span>
+                                        </div>
+                                        <div class="flex justify-between items-center text-slate-300">
+                                            <span>Slope Terpasang:</span>
+                                            <span class="font-mono text-slate-300" x-text="slopeValue"></span>
+                                        </div>
+                                        <div class="pt-3 border-t border-slate-700">
+                                            <div class="text-[11px] text-slate-400 mb-1">Offset Koreksi yang Dihitung:</div>
+                                            <div class="flex items-baseline gap-2">
+                                                <span class="text-2xl font-bold font-mono tracking-tight"
+                                                    :class="calculatedOffset !== null ? (calculatedOffset >= 0 ? 'text-emerald-400' : 'text-amber-400') : 'text-slate-500'"
+                                                    x-text="calculatedOffset !== null ? (calculatedOffset >= 0 ? '+' + calculatedOffset : calculatedOffset) : 'Menunggu input...'">
+                                                </span>
+                                                <span class="text-xs text-slate-400 font-mono" x-text="currentSensor?.meta?.unit"></span>
+                                            </div>
+                                            <p class="text-[10px] text-slate-400 mt-1">
+                                                Rumus: <span class="font-mono text-slate-300">Offset = Target - (Sensor × Slope)</span>
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="mt-6 pt-4 border-t border-slate-700">
+                                    <button type="submit" :disabled="!refValue"
+                                        class="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-4 py-3 text-sm font-bold shadow-lg shadow-violet-900/40 transition">
+                                        <i class="fa-solid fa-satellite-dish"></i> Terapkan Kalibrasi Jarak Jauh
+                                    </button>
+                                    <p class="text-[10px] text-center text-slate-400 mt-2">
+                                        Koreksi ini langsung diterapkan pada seluruh data telemetri yang masuk berikutnya.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+
+                {{-- TAB 2: MANUAL FULL MATRIX CALIBRATION (ORIGINAL / ADVANCED) --}}
+                <div x-show="activeTab === 'manual'" class="p-5 sm:p-6" style="display: none;">
+                    <form method="POST" action="{{ route('devices.calibration.store', $device) }}">
+                        @csrf
+                        @php
+                            $calibrationLabels = [
+                                'water_temperature' => ['label' => 'Suhu Air', 'unit' => '°C'],
+                                'ph' => ['label' => 'pH', 'unit' => ''],
+                                'dissolved_oxygen' => ['label' => 'Dissolved Oxygen', 'unit' => 'mg/L'],
+                                'turbidity_ntu' => ['label' => 'Turbidity', 'unit' => 'NTU'],
+                                'ec_s_m' => ['label' => 'EC', 'unit' => 'µS/cm'],
+                                'tds_ppm' => ['label' => 'TDS', 'unit' => 'ppm'],
+                                'orp_mv' => ['label' => 'ORP', 'unit' => 'mV'],
+                            ];
+                        @endphp
+                        <div class="mb-3">
+                            <h3 class="text-sm font-bold text-[#111827]">Pengaturan Matrix Slope & Offset (7 Parameter)</h3>
+                            <p class="text-xs text-[#64748B]">Mode manual bagi teknisi lab untuk menentukan koefisien linear secara langsung.</p>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            @foreach($calibrationLabels as $field => $meta)
+                                @php $setting = $activeCalibration?->settings[$field] ?? ['slope' => 1, 'offset' => 0]; @endphp
+                                <div class="rounded-xl border border-[#E5E7EB] bg-[#FAFBFC] p-3">
+                                    <label class="block text-xs font-bold text-[#374151] mb-2">{{ $meta['label'] }} @if($meta['unit'])<span class="font-normal text-[#64748B]">({{ $meta['unit'] }})</span>@endif</label>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label for="{{ $field }}-slope" class="block text-[10px] uppercase tracking-wide text-[#64748B] mb-1">Slope</label>
+                                            <input id="{{ $field }}-slope" name="settings[{{ $field }}][slope]" type="number" step="0.000001" min="0.000001" max="10" value="{{ old("settings.{$field}.slope", $setting['slope']) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-2.5 py-2 text-sm">
+                                        </div>
+                                        <div>
+                                            <label for="{{ $field }}-offset" class="block text-[10px] uppercase tracking-wide text-[#64748B] mb-1">Offset</label>
+                                            <input id="{{ $field }}-offset" name="settings[{{ $field }}][offset]" type="number" step="0.000001" min="-10000" max="10000" value="{{ old("settings.{$field}.offset", $setting['offset']) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-2.5 py-2 text-sm">
+                                        </div>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+                            <div class="md:col-span-2">
+                                <label for="calibration-notes" class="block text-xs font-bold text-[#374151] mb-1.5">Catatan kalibrasi</label>
+                                <input id="calibration-notes" name="notes" type="text" maxlength="1000" value="{{ old('notes') }}" placeholder="Contoh: Kalibrasi multi-titik larutan buffer pH 4.01, 7.00, 10.01 di lab" class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-sm">
+                            </div>
+                            <div>
+                                <label for="calibrated-at" class="block text-xs font-bold text-[#374151] mb-1.5">Tanggal kalibrasi</label>
+                                <input id="calibrated-at" name="calibrated_at" type="date" value="{{ old('calibrated_at', now()->format('Y-m-d')) }}" required class="w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-sm">
+                            </div>
+                        </div>
+                        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                            <p class="text-xs text-[#64748B]">Rumus: nilai hasil = nilai raw × slope + offset. Gunakan slope 1 dan offset 0 untuk sensor tanpa koreksi.</p>
+                            <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 text-sm font-bold transition">
+                                <i class="fa-solid fa-floppy-disk"></i> Simpan Matrix Kalibrasi
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                {{-- Riwayat Kalibrasi Terakhir --}}
+                @if($calibrations->count() > 0)
+                    <div class="px-5 sm:px-6 py-4 bg-slate-50/70 border-t border-[#E5E7EB]">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <span class="text-xs font-bold uppercase tracking-wider text-[#64748B]">Riwayat Log Kalibrasi Terakhir</span>
+                            <span class="text-[11px] text-[#64748B]">{{ $calibrations->count() }} catatan tersimpan</span>
+                        </div>
+                        <div class="space-y-2">
+                            @foreach($calibrations->take(4) as $cal)
+                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs">
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="w-6 h-6 rounded-md {{ $cal->deactivated_at ? 'bg-slate-100 text-slate-500' : 'bg-emerald-100 text-emerald-700' }} flex items-center justify-center text-[10px]">
+                                            <i class="fa-solid {{ $cal->deactivated_at ? 'fa-clock-rotate-left' : 'fa-check' }}"></i>
+                                        </span>
+                                        <div>
+                                            <span class="font-bold text-[#111827]">{{ $cal->calibrated_at->format('d M Y H:i') }}</span>
+                                            @if(!$cal->deactivated_at)
+                                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 ml-1">Aktif Saat Ini</span>
+                                            @else
+                                                <span class="text-[10px] text-slate-500 ml-1">Selesai pada {{ $cal->deactivated_at->format('d M Y H:i') }}</span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                    <div class="text-[#64748B] truncate max-w-md">
+                                        {{ $cal->notes ?: 'Kalibrasi tanpa catatan' }}
+                                    </div>
+                                </div>
                             @endforeach
                         </div>
                     </div>
                 @endif
+
+                {{-- Modal Konfirmasi Reset Default Pabrik --}}
+                <div x-show="resetModalOpen" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: none;">
+                    <div class="relative w-full max-w-md bg-white rounded-2xl p-6 shadow-2xl border border-slate-200">
+                        <div class="flex items-center gap-3 text-amber-600 mb-3">
+                            <span class="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-lg">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                            </span>
+                            <h3 class="text-base font-bold text-slate-900">Reset ke Default Pabrik?</h3>
+                        </div>
+                        <p class="text-xs text-slate-600 leading-relaxed mb-4">
+                            Tindakan ini akan menonaktifkan kalibrasi aktif saat ini dan mengembalikan seluruh slope ke <span class="font-mono font-bold">1.0</span> serta offset ke <span class="font-mono font-bold">0.0</span>. Data telemetri berikutnya akan menggunakan nilai mentah tanpa penyesuaian digital.
+                        </p>
+                        <form method="POST" action="{{ route('devices.calibration.reset', $device) }}" class="flex items-center justify-end gap-2">
+                            @csrf
+                            <button type="button" @click="resetModalOpen = false" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 transition">
+                                Batal
+                            </button>
+                            <button type="submit" class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition">
+                                Ya, Reset Kalibrasi
+                            </button>
+                        </form>
+                    </div>
+                </div>
             </section>
 
             {{-- 2. ALERT PANEL (Screenshot 2 Match) --}}

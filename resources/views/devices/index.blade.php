@@ -71,11 +71,15 @@
                                 <th class="px-6 py-3 font-semibold">{{ __('ui.name') }}</th>
                                 <th class="px-6 py-3 font-semibold">{{ __('ui.device_code') }}</th>
                                 <th class="px-6 py-3 font-semibold">{{ __('ui.location') }}</th>
+                                <th class="px-6 py-3 font-semibold">Status Kalibrasi</th>
                                 <th class="px-6 py-3 font-semibold text-right">{{ __('ui.actions') }}</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-[#E5E7EB]">
                             @foreach($devices as $device)
+                            @php
+                                $calStatus = App\Services\SensorCalibrationService::evaluateStatus($device->activeCalibration);
+                            @endphp
                             <tr class="hover:bg-[#F9FAFB] transition">
                                 <td class="px-6 py-4 font-semibold text-[#111827]">{{ $device->name }}</td>
                                 <td class="px-6 py-4">
@@ -85,6 +89,12 @@
                                 </td>
                                 <td class="px-6 py-4 text-[#4B5563]">
                                     {{ $device->location ?: '—' }}
+                                </td>
+                                <td class="px-6 py-4">
+                                    <a href="{{ route('devices.show', $device) }}#sensor-calibration" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold {{ $calStatus['badge_class'] }} hover:opacity-85 transition">
+                                        <i class="fa-solid {{ $calStatus['icon'] }}"></i>
+                                        <span>{{ $calStatus['label'] }}</span>
+                                    </a>
                                 </td>
                                 <td class="px-6 py-4 text-right">
                                     <div class="inline-flex items-center gap-3">

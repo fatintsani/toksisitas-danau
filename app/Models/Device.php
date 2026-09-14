@@ -62,7 +62,18 @@ class Device extends Model
 
     public function activeCalibration()
     {
-        return $this->hasOne(DeviceCalibration::class)->whereNull('deactivated_at')->latestOfMany('calibrated_at');
+        return $this->hasOne(DeviceCalibration::class)
+            ->whereNull('deactivated_at')
+            ->where('calibrated_at', '<=', now())
+            ->latestOfMany('calibrated_at');
+    }
+
+    public function scheduledCalibration()
+    {
+        return $this->hasOne(DeviceCalibration::class)
+            ->whereNull('deactivated_at')
+            ->where('calibrated_at', '>', now())
+            ->latestOfMany('calibrated_at');
     }
 
         public function sensorReadings()

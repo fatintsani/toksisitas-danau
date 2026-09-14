@@ -20,6 +20,7 @@ class DeviceController extends Controller
     {
         $devices = Device::where('user_id', Auth::id())
             ->select('id', 'device_code', 'name', 'location', 'description', 'created_at')
+            ->with('activeCalibration')
             ->latest()
             ->get();
 
@@ -67,6 +68,7 @@ public function show($deviceId, Request $request)
     }
 
     $activeCalibration = $device->activeCalibration;
+    $scheduledCalibration = $device->scheduledCalibration;
     $calibrations = $device->calibrations()->latest('calibrated_at')->limit(10)->get();
 
     $chartLama = \App\Models\SensorReading::where('device_id', $device->id)
@@ -157,10 +159,14 @@ public function show($deviceId, Request $request)
         }
     }
 
+    $calibrationStatus = SensorCalibrationService::evaluateStatus($activeCalibration, $latestLama);
+
     return view('devices.show', compact(
         'device',
         'activeCalibration',
+        'scheduledCalibration',
         'calibrations',
+        'calibrationStatus',
         'combinedReadings',
         'notifications',
         'chartLama',
@@ -200,6 +206,100 @@ public function storeCalibration(Request $request, Device $device)
     });
 
     return redirect()->route('devices.show', $device)->with('success', 'Kalibrasi sensor berhasil disimpan dan akan diterapkan pada data berikutnya.');
+}
+
+public function storeRemoteCalibration(Request $request, Device $device)
+{
+    abort_unless($device->user_id === Auth::id(), 403);
+
+    $allowedFields = implode(',', SensorCalibrationService::FIELDS);
+    $validated = $request->validate([
+        'field'           => "required|string|in:{$allowedFields}",
+        'reference_value' => 'required|numeric',
+        'current_value'   => 'nullable|numeric',
+        'slope'           => 'nullable|numeric|gt:0|lte:10',
+        'calibrated_at'   => 'required|date',
+        'notes'           => 'nullable|string|max:1000',
+    ]);
+
+    $field = $validated['field'];
+    $referenceVal = (float) $validated['reference_value'];
+    $slope = isset($validated['slope']) && $validated['slope'] !== '' ? (float) $validated['slope'] : 1.0;
+
+    if (isset($validated['current_value']) && $validated['current_value'] !== '') {
+        $currentVal = (float) $validated['current_value'];
+    } else {
+        $latestReading = $device->sensorReadings()->latest('reading_time')->first();
+        $rawValues = [];
+        if ($latestReading) {
+            if (is_array($latestReading->raw_values)) {
+                $rawValues = $latestReading->raw_values;
+            } elseif (is_string($latestReading->raw_values)) {
+                $rawValues = json_decode($latestReading->raw_values, true) ?? [];
+            }
+        }
+        $currentVal = (float) ($rawValues[$field] ?? $latestReading?->$field ?? 0.0);
+    }
+
+    $offset = SensorCalibrationService::calculateOnePointOffset($field, $referenceVal, $currentVal, $slope);
+
+    $activeSettings = $device->activeCalibration?->settings ?? SensorCalibrationService::defaultSettings();
+    $newSettings = $activeSettings;
+    $newSettings[$field] = [
+        'slope'  => $slope,
+        'offset' => $offset,
+    ];
+
+    $normalized = SensorCalibrationService::normalizeSettings($newSettings);
+    $calibratedAt = Carbon::parse($validated['calibrated_at']);
+    $fieldMeta = SensorCalibrationService::FIELD_META[$field]['label'] ?? $field;
+    $defaultNote = "Kalibrasi 1-titik jarak jauh: {$fieldMeta} disesuaikan ke {$referenceVal} (offset: {$offset})";
+    $notes = !empty($validated['notes']) ? $validated['notes'] : $defaultNote;
+
+    DB::transaction(function () use ($device, $normalized, $notes, $calibratedAt) {
+        if ($calibratedAt->lessThanOrEqualTo(now())) {
+            $device->calibrations()->whereNull('deactivated_at')->update([
+                'deactivated_at' => now(),
+            ]);
+        }
+
+        DeviceCalibration::create([
+            'device_id'     => $device->id,
+            'user_id'       => Auth::id(),
+            'settings'      => $normalized,
+            'notes'         => $notes,
+            'calibrated_at' => $calibratedAt,
+        ]);
+    });
+
+    $msg = $calibratedAt->isFuture()
+        ? "Kalibrasi jarak jauh untuk {$fieldMeta} berhasil dijadwalkan dan akan aktif pada {$calibratedAt->format('d M Y H:i')}."
+        : "Kalibrasi jarak jauh untuk {$fieldMeta} berhasil diterapkan (offset: {$offset}).";
+
+    return redirect()->route('devices.show', $device)->with('success', $msg);
+}
+
+public function resetCalibration(Request $request, Device $device)
+{
+    abort_unless($device->user_id === Auth::id(), 403);
+
+    $defaultSettings = SensorCalibrationService::defaultSettings();
+
+    DB::transaction(function () use ($device, $defaultSettings) {
+        $device->calibrations()->whereNull('deactivated_at')->update([
+            'deactivated_at' => now(),
+        ]);
+
+        DeviceCalibration::create([
+            'device_id'     => $device->id,
+            'user_id'       => Auth::id(),
+            'settings'      => $defaultSettings,
+            'notes'         => 'Reset kalibrasi ke nilai bawaan pabrik (Slope: 1.0, Offset: 0.0)',
+            'calibrated_at' => now(),
+        ]);
+    });
+
+    return redirect()->route('devices.show', $device)->with('success', 'Pengaturan kalibrasi perangkat berhasil di-reset ke nilai default pabrik.');
 }
 
     public function edit(Device $device)
