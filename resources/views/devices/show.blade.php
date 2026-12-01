@@ -11,7 +11,8 @@
     return $formatted . $suffix;
     };
 
-    $latestChartPoint = $chartLama->last();
+    $chartPeriod = $chartPeriod ?? '1h';
+    $latestChartPoint = $latestLama ?? $chartLama->last();
     $latestSync = $latestChartPoint?->reading_time?->format('d M Y H:i') ?? '--';
     $rowCount = $combinedReadings->total();
     $pageFirstItem = $combinedReadings->firstItem() ?? 0;
@@ -443,6 +444,14 @@
                         <p class="text-blue-100 text-sm sm:text-base font-medium mt-1">
                             {{ __('ui.trend_subtitle', ['device' => $device->name]) }}
                         </p>
+                        <div class="flex flex-wrap items-center gap-2 mt-4">
+                            @foreach (['1h' => '1 Jam', '24h' => '1 Hari', '7d' => '1 Minggu'] as $key => $label)
+                                <a href="{{ route('devices.show', array_merge(['deviceId' => $device->id], request()->except('page'), ['chart_period' => $key])) }}#trend-monitor"
+                                   class="px-3.5 py-1.5 rounded-full text-xs font-bold border transition {{ $chartPeriod === $key ? 'bg-white text-[#1D4ED8] border-white shadow-sm' : 'bg-white/15 text-white border-white/30 hover:bg-white/25' }}">
+                                    {{ $label }}
+                                </a>
+                            @endforeach
+                        </div>
                     </div>
 
                     <div class="flex flex-wrap items-center gap-3">
@@ -650,7 +659,10 @@
 
             {{-- 4. TIME FILTER --}}
             <div class="flex items-center justify-between gap-4 mb-4">
-                <form method="GET" action="{{ route('devices.show', $device->id) }}" class="flex items-center gap-2">
+                <form method="GET" action="{{ route('devices.show', $device->id) }}#sensor-table" class="flex items-center gap-2">
+                    @if(request('chart_period'))
+                        <input type="hidden" name="chart_period" value="{{ request('chart_period') }}">
+                    @endif
                     <label for="filter" class="text-xs sm:text-sm font-semibold text-[#4B5563]">{{ __('ui.filter_time') }}</label>
                     <select name="filter" id="filter" onchange="this.form.submit()" class="px-3 py-1.5 text-xs sm:text-sm font-medium border border-[#E5E7EB] rounded-xl bg-white focus:border-[#0AB600] focus:ring-2 focus:ring-[#0AB600]/20 outline-none transition">
                         <option value="">{{ __('ui.all') }}</option>
@@ -917,12 +929,14 @@
             return chartInstance;
         }
 
-        const labelsBasic = @json($chartLama->pluck('reading_time')->map(fn($t) => \Carbon\Carbon::parse($t)->format('H:i')));
+        @php $chartLabelFormat = $chartPeriod === '1h' ? 'H:i' : 'd M H:i'; @endphp
+        const currentChartPeriod = @json($chartPeriod);
+        const labelsBasic = @json($chartLama->pluck('reading_time')->map(fn($t) => \Carbon\Carbon::parse($t)->format($chartLabelFormat)));
         const tempData = @json($chartLama->pluck('water_temperature'));
         const phData = @json($chartLama->pluck('ph'));
         const doData = @json($chartLama->pluck('dissolved_oxygen'));
 
-        const labelsQuality = @json($chartBaru->pluck('reading_time')->map(fn($t) => \Carbon\Carbon::parse($t)->format('H:i')));
+        const labelsQuality = @json($chartBaru->pluck('reading_time')->map(fn($t) => \Carbon\Carbon::parse($t)->format($chartLabelFormat)));
         const turbidityData = @json($chartBaru->pluck('turbidity_ntu'));
         const ecData = @json($chartBaru->pluck('ec_s_m'));
         const tdsData = @json($chartBaru->pluck('tds_ppm'));
@@ -1021,7 +1035,7 @@
             chart.data.labels.push(label);
             chart.data.datasets[0].data.push(parseFloat(value));
 
-            if (chart.data.labels.length > 25) {
+            if (currentChartPeriod === '1h' && chart.data.labels.length > 25) {
                 chart.data.labels.shift();
                 chart.data.datasets[0].data.shift();
             }

@@ -53,15 +53,24 @@ Route::middleware(['auth', 'role:user'])->group(function () {
             ->latest('reading_time')
             ->paginate(10);
 
+        $period = request('period', '1h');
+        if (! in_array($period, ['1h', '24h', '7d'], true)) {
+            $period = '1h';
+        }
+
+        $trendStart = match ($period) {
+            '24h' => now()->subDay(),
+            '7d' => now()->subWeek(),
+            default => now()->subHour(),
+        };
+
         $trendReadings = \App\Models\SensorReading::whereIn('device_id', $deviceIds)
             ->with('device:id,name,device_code')
-            ->latest('reading_time')
-            ->limit(12)
-            ->get()
-            ->sortBy('reading_time')
-            ->values();
+            ->where('reading_time', '>=', $trendStart)
+            ->orderBy('reading_time', 'asc')
+            ->get();
 
-        return view('user.dashboard', compact('devices', 'latestReadings', 'trendReadings'));
+        return view('user.dashboard', compact('devices', 'latestReadings', 'trendReadings', 'period'));
     })->name('user.dashboard');
 
     Route::get('/user/manajemen-ikan', [FishFeedingController::class, 'index'])->name('index-fish');

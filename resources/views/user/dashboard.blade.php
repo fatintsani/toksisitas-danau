@@ -169,8 +169,11 @@
             $farmMessage = __('ui.farm_risk_msg');
         }
 
+        $activePeriod = $period ?? '1h';
+        $trendLabelFormat = $activePeriod === '1h' ? 'H:i' : 'd M H:i';
+
         $trendLabels = $trendReadings
-            ->map(fn ($reading) => optional($reading->reading_time)->format('H:i'))
+            ->map(fn ($reading) => optional($reading->reading_time)->format($trendLabelFormat))
             ->values();
 
         $trendTemperature = $trendReadings
@@ -2014,10 +2017,18 @@
                         </div>
 
                         <div class="aq-chart-card">
-                            <div class="aq-panel-header">
+                            <div class="aq-panel-header flex-wrap">
                                 <div>
                                     <h3>{{ __('ui.water_quality_trend') }}</h3>
                                     <p>{{ __('ui.water_quality_trend_desc') }}</p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    @foreach (['1h' => '1 Jam', '24h' => '1 Hari', '7d' => '1 Minggu'] as $key => $label)
+                                        <a href="{{ route('user.dashboard', array_merge(request()->except('page'), ['period' => $key])) }}"
+                                           class="px-3 py-1 rounded-full text-xs font-semibold border transition {{ $activePeriod === $key ? 'bg-[#0AB600] text-white border-[#0AB600]' : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:bg-gray-50' }}">
+                                            {{ $label }}
+                                        </a>
+                                    @endforeach
                                 </div>
                             </div>
 

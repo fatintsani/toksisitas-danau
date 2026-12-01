@@ -71,16 +71,35 @@ public function show($deviceId, Request $request)
     $activeCalibration = $device->activeCalibration;
     $calibrations = $device->calibrations()->latest('calibrated_at')->limit(10)->get();
 
+    $chartPeriod = $request->query('chart_period', '1h');
+    if (! in_array($chartPeriod, ['1h', '24h', '7d'], true)) {
+        $chartPeriod = '1h';
+    }
+
+    $chartStart = match ($chartPeriod) {
+        '24h' => Carbon::now()->subDay(),
+        '7d' => Carbon::now()->subWeek(),
+        default => Carbon::now()->subHour(),
+    };
+
     $chartLama = \App\Models\SensorReading::where('device_id', $device->id)
-        ->latest('reading_time')
-        ->take(20)
-        ->get()
-        ->sortBy('reading_time')
-        ->values();
+        ->where('reading_time', '>=', $chartStart)
+        ->orderBy('reading_time', 'asc')
+        ->get();
 
     $chartBaru = $chartLama;
 
+    $filter = $request->query('filter');
+    $filterStart = match ($filter) {
+        'daily' => Carbon::now()->subDay(),
+        'weekly' => Carbon::now()->subWeek(),
+        'monthly' => Carbon::now()->subMonth(),
+        'yearly' => Carbon::now()->subYear(),
+        default => null,
+    };
+
     $tableReadingLama = \App\Models\SensorReading::where('device_id', $device->id)
+        ->when($filterStart, fn ($query) => $query->where('reading_time', '>=', $filterStart))
         ->latest('reading_time')
         ->paginate(20)
         ->withQueryString()
@@ -166,7 +185,9 @@ public function show($deviceId, Request $request)
         'combinedReadings',
         'notifications',
         'chartLama',
-        'chartBaru'
+        'chartBaru',
+        'chartPeriod',
+        'latestLama'
     ));
 }
 
